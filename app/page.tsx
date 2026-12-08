@@ -12,16 +12,18 @@ interface Reading {
 
 export default function SmartSoilDashboard() {
   const [readings, setReadings] = useState<Reading[]>([]);
-  const [isSimulating, setIsSimulating] = useState<boolean>(true);
+  // Default FALSE agar langsung masuk ke pembacaan ESP32 asli (Live)
+  const [isSimulating, setIsSimulating] = useState<boolean>(false);
   const [simulatedValue, setSimulatedValue] = useState<number>(27);
   const [threshold, setThreshold] = useState<number>(44);
   const [notifEnabled, setNotifEnabled] = useState<boolean>(true);
   const [wateredToast, setWateredToast] = useState<boolean>(false);
-  const [lastUpdate, setLastUpdate] = useState<string>("23.45");
+  const [lastUpdate, setLastUpdate] = useState<string>("--.--");
+  const [nowTime, setNowTime] = useState<number>(Date.now());
 
   const fetchRealData = async () => {
     try {
-      const res = await fetch("/api/soil");
+      const res = await fetch("/api/soil", { cache: "no-store" });
       if (res.ok) {
         const data: Reading[] = await res.json();
         setReadings(data);
@@ -31,6 +33,7 @@ export default function SmartSoilDashboard() {
             latest.toLocaleTimeString("id-ID", {
               hour: "2-digit",
               minute: "2-digit",
+              second: "2-digit",
             })
           );
         }
@@ -42,7 +45,14 @@ export default function SmartSoilDashboard() {
 
   useEffect(() => {
     fetchRealData();
-    const interval = setInterval(() => {
+
+    // Update waktu saat ini tiap 1 detik untuk mengecek apakah ESP32 terputus
+    const clockTimer = setInterval(() => {
+      setNowTime(Date.now());
+    }, 1000);
+
+    // Ambil data baru tiap 4 detik sesuai interval kirim ESP32
+    const dataInterval = setInterval(() => {
       if (isSimulating) {
         setSimulatedValue((prev) => {
           const delta = Math.floor(Math.random() * 5) - 2;
@@ -53,6 +63,7 @@ export default function SmartSoilDashboard() {
           now.toLocaleTimeString("id-ID", {
             hour: "2-digit",
             minute: "2-digit",
+            second: "2-digit",
           })
         );
       } else {
@@ -60,45 +71,65 @@ export default function SmartSoilDashboard() {
       }
     }, 4000);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(clockTimer);
+      clearInterval(dataInterval);
+    };
   }, [isSimulating]);
 
+  // Cek apakah data terakhir masuk dalam 15 detik terakhir
+  const latestReading = readings.length > 0 ? readings[readings.length - 1] : null;
+  const isEspConnected =
+    latestReading !== null &&
+    nowTime - new Date(latestReading.created_at).getTime() <= 15000;
+
+  const isOnline = isSimulating ? true : isEspConnected;
+
+  // Data aktif (Live ESP32 vs Simulasi)
   const simHistory = [32, 35, 38, 41, 44, 40, 36, 33, 30, 29, 28, simulatedValue];
   const activeHistory = isSimulating
     ? simHistory
     : readings.length > 0
     ? readings.slice(-12).map((r) => r.value)
-    : [0];
+    : [];
 
   const currentMoisture = isSimulating
     ? simulatedValue
-    : readings.length > 0
-    ? readings[readings.length - 1].value
+    : latestReading
+    ? latestReading.value
     : 0;
 
-  const minVal = Math.min(...activeHistory);
-  const maxVal = Math.max(...activeHistory);
-  const avgVal = Math.round(
-    activeHistory.reduce((a, b) => a + b, 0) / activeHistory.length
-  );
+  const minVal = activeHistory.length > 0 ? Math.min(...activeHistory) : 0;
+  const maxVal = activeHistory.length > 0 ? Math.max(...activeHistory) : 0;
+  const avgVal =
+    activeHistory.length > 0
+      ? Math.round(
+          activeHistory.reduce((a, b) => a + b, 0) / activeHistory.length
+        )
+      : 0;
 
   const isDry = currentMoisture < threshold;
 
+  // Kalkulasi lingkaran SVG
   const radius = 88;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset =
     circumference - (currentMoisture / 100) * circumference;
 
-  const chartPoints = activeHistory
-    .map((val, idx) => {
-      const x =
-        activeHistory.length > 1
-          ? (idx / (activeHistory.length - 1)) * 500
-          : 250;
-      const y = 100 - (val / 100) * 80;
-      return `${x},${y}`;
-    })
-    .join(" ");
+  // Kalkulasi titik grafik SVG
+  const chartPoints =
+    activeHistory.length > 0
+      ? activeHistory
+          .map((val, idx) => {
+            const x =
+              activeHistory.length > 1
+                ? (idx / (activeHistory.length - 1)) * 500
+                : 250;
+            const y = 100 - (val / 100) * 80;
+            return `${x},${y}`;
+          })
+          .join(" ")
+      : "0,100 500,100";
 
   const handleMarkWatered = () => {
     setWateredToast(true);
@@ -131,11 +162,26 @@ export default function SmartSoilDashboard() {
               <p className="text-sm font-semibold text-white">{lastUpdate}</p>
             </div>
 
-            <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#131C2E] border border-slate-800 text-xs font-medium text-emerald-400">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              {isSimulating || readings.length > 0
+            {/* INDIKATOR ESP32 ONLINE / OFFLINE */}
+            <div
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#131C2E] border text-xs font-medium transition-colors ${
+                isOnline
+                  ? "border-emerald-500/30 text-emerald-400"
+                  : "border-slate-800 text-slate-500"
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isOnline
+                    ? "bg-emerald-400 animate-pulse shadow-[0_0_8px_#34d399]"
+                    : "bg-slate-600"
+                }`}
+              />
+              {isSimulating
+                ? "Mode Simulasi"
+                : isOnline
                 ? "ESP32 Online"
-                : "Menunggu Data"}
+                : "ESP32 Offline"}
             </div>
 
             <button
@@ -174,17 +220,23 @@ export default function SmartSoilDashboard() {
                 </div>
                 <span
                   className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
-                    isDry
+                    !isOnline
+                      ? "bg-slate-800/60 text-slate-400 border-slate-700"
+                      : isDry
                       ? "bg-amber-500/10 text-amber-400 border-amber-500/30"
                       : "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
                   }`}
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
-                      isDry ? "bg-amber-400" : "bg-emerald-400"
+                      !isOnline
+                        ? "bg-slate-500"
+                        : isDry
+                        ? "bg-amber-400"
+                        : "bg-emerald-400"
                     }`}
                   />
-                  {isDry ? "Kering" : "Optimal"}
+                  {!isOnline ? "Terputus" : isDry ? "Kering" : "Optimal"}
                 </span>
               </div>
 
@@ -203,7 +255,9 @@ export default function SmartSoilDashboard() {
                     cy="100"
                     r={radius}
                     fill="transparent"
-                    stroke={isDry ? "#F59E0B" : "#10B981"}
+                    stroke={
+                      !isOnline ? "#475569" : isDry ? "#F59E0B" : "#10B981"
+                    }
                     strokeWidth="14"
                     strokeDasharray={circumference}
                     strokeDashoffset={strokeDashoffset}
@@ -212,7 +266,11 @@ export default function SmartSoilDashboard() {
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <Leaf className="w-5 h-5 mb-1 text-emerald-400" />
+                  <Leaf
+                    className={`w-5 h-5 mb-1 ${
+                      isOnline ? "text-emerald-400" : "text-slate-500"
+                    }`}
+                  />
                   <div className="text-5xl font-bold text-white tracking-tight">
                     {currentMoisture}
                     <span className="text-xl text-slate-400 font-normal ml-0.5">
@@ -221,10 +279,14 @@ export default function SmartSoilDashboard() {
                   </div>
                   <p
                     className={`text-sm font-semibold mt-1 ${
-                      isDry ? "text-amber-400" : "text-emerald-400"
+                      !isOnline
+                        ? "text-slate-500"
+                        : isDry
+                        ? "text-amber-400"
+                        : "text-emerald-400"
                     }`}
                   >
-                    {isDry ? "Kering" : "Lembap"}
+                    {!isOnline ? "Offline" : isDry ? "Kering" : "Lembap"}
                   </p>
                 </div>
               </div>
@@ -240,7 +302,9 @@ export default function SmartSoilDashboard() {
                     REKOMENDASI PERAWATAN
                   </p>
                   <p className="text-sm font-medium text-white mt-0.5">
-                    {isDry
+                    {!isOnline
+                      ? "Menunggu koneksi dari alat ESP32..."
+                      : isDry
                       ? "Tanah mulai kering, segera siram manual."
                       : "Kelembapan tanah dalam kondisi ideal."}
                   </p>
