@@ -1,69 +1,409 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import React, { useState, useEffect } from "react";
+import { Leaf, Check, Bell, Sliders } from "lucide-react";
+
+interface Reading {
+  id: number;
+  device_id: string;
+  value: number;
+  created_at: string;
+}
+
+export default function SmartSoilDashboard() {
+  const [readings, setReadings] = useState<Reading[]>([]);
+  const [isSimulating, setIsSimulating] = useState<boolean>(true);
+  const [simulatedValue, setSimulatedValue] = useState<number>(27);
+  const [threshold, setThreshold] = useState<number>(44);
+  const [notifEnabled, setNotifEnabled] = useState<boolean>(true);
+  const [wateredToast, setWateredToast] = useState<boolean>(false);
+  const [lastUpdate, setLastUpdate] = useState<string>("23.45");
+
+  const fetchRealData = async () => {
+    try {
+      const res = await fetch("/api/soil");
+      if (res.ok) {
+        const data: Reading[] = await res.json();
+        setReadings(data);
+        if (data.length > 0) {
+          const latest = new Date(data[data.length - 1].created_at);
+          setLastUpdate(
+            latest.toLocaleTimeString("id-ID", {
+              hour: "2-digit",
+              minute: "2-digit",
+            })
+          );
+        }
+      }
+    } catch (err) {
+      console.error("Gagal mengambil data:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchRealData();
+    const interval = setInterval(() => {
+      if (isSimulating) {
+        setSimulatedValue((prev) => {
+          const delta = Math.floor(Math.random() * 5) - 2;
+          return Math.min(100, Math.max(10, prev + delta));
+        });
+        const now = new Date();
+        setLastUpdate(
+          now.toLocaleTimeString("id-ID", {
+            hour: "2-digit",
+            minute: "2-digit",
+          })
+        );
+      } else {
+        fetchRealData();
+      }
+    }, 4000);
+
+    return () => clearInterval(interval);
+  }, [isSimulating]);
+
+  const simHistory = [32, 35, 38, 41, 44, 40, 36, 33, 30, 29, 28, simulatedValue];
+  const activeHistory = isSimulating
+    ? simHistory
+    : readings.length > 0
+    ? readings.slice(-12).map((r) => r.value)
+    : [0];
+
+  const currentMoisture = isSimulating
+    ? simulatedValue
+    : readings.length > 0
+    ? readings[readings.length - 1].value
+    : 0;
+
+  const minVal = Math.min(...activeHistory);
+  const maxVal = Math.max(...activeHistory);
+  const avgVal = Math.round(
+    activeHistory.reduce((a, b) => a + b, 0) / activeHistory.length
+  );
+
+  const isDry = currentMoisture < threshold;
+
+  const radius = 88;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset =
+    circumference - (currentMoisture / 100) * circumference;
+
+  const chartPoints = activeHistory
+    .map((val, idx) => {
+      const x =
+        activeHistory.length > 1
+          ? (idx / (activeHistory.length - 1)) * 500
+          : 250;
+      const y = 100 - (val / 100) * 80;
+      return `${x},${y}`;
+    })
+    .join(" ");
+
+  const handleMarkWatered = () => {
+    setWateredToast(true);
+    if (isSimulating) setSimulatedValue(68);
+    setTimeout(() => setWateredToast(false), 3000);
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+    <div className="min-h-screen bg-[#0B111E] text-slate-100 p-4 md:p-8 font-sans">
+      <div className="max-w-6xl mx-auto space-y-6">
+        {/* HEADER */}
+        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <Leaf className="w-6 h-6" />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold tracking-tight text-white">
+                Smart Soil
+              </h1>
+              <p className="text-sm text-slate-400">
+                Pot Monstera - Teras Depan
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="text-right mr-1">
+              <p className="text-[11px] text-slate-400">Terakhir update</p>
+              <p className="text-sm font-semibold text-white">{lastUpdate}</p>
+            </div>
+
+            <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#131C2E] border border-slate-800 text-xs font-medium text-emerald-400">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              {isSimulating || readings.length > 0
+                ? "ESP32 Online"
+                : "Menunggu Data"}
+            </div>
+
+            <button
+              onClick={() => setIsSimulating(!isSimulating)}
+              className="flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[#131C2E] border border-slate-800 text-xs font-medium text-slate-200 hover:border-slate-700 transition cursor-pointer"
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+              <div
+                className={`w-8 h-4 rounded-full p-0.5 transition-colors ${
+                  isSimulating ? "bg-emerald-500" : "bg-slate-600"
+                }`}
+              >
+                <div
+                  className={`w-3 h-3 rounded-full bg-white transition-transform ${
+                    isSimulating ? "translate-x-4" : "translate-x-0"
+                  }`}
+                />
+              </div>
+              Mode Simulasi
+            </button>
+          </div>
+        </header>
+
+        {/* GRID UTAMA */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* KOLOM KIRI */}
+          <div className="lg:col-span-5 flex flex-col gap-6">
+            <div className="bg-[#131C2E] border border-slate-800/80 rounded-2xl p-6 flex flex-col justify-between flex-1">
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                    PEMANTAUAN TANAH
+                  </p>
+                  <h2 className="text-lg font-semibold text-white mt-0.5">
+                    Kelembapan Tanah
+                  </h2>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
+                    isDry
+                      ? "bg-amber-500/10 text-amber-400 border-amber-500/30"
+                      : "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isDry ? "bg-amber-400" : "bg-emerald-400"
+                    }`}
+                  />
+                  {isDry ? "Kering" : "Optimal"}
+                </span>
+              </div>
+
+              <div className="relative w-56 h-56 mx-auto my-6 flex items-center justify-center">
+                <svg className="w-full h-full -rotate-90" viewBox="0 0 200 200">
+                  <circle
+                    cx="100"
+                    cy="100"
+                    r={radius}
+                    fill="transparent"
+                    stroke="#1E293B"
+                    strokeWidth="14"
+                  />
+                  <circle
+                    cx="100"
+                    cy="100"
+                    r={radius}
+                    fill="transparent"
+                    stroke={isDry ? "#F59E0B" : "#10B981"}
+                    strokeWidth="14"
+                    strokeDasharray={circumference}
+                    strokeDashoffset={strokeDashoffset}
+                    strokeLinecap="round"
+                    className="transition-all duration-700 ease-out"
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                  <Leaf className="w-5 h-5 mb-1 text-emerald-400" />
+                  <div className="text-5xl font-bold text-white tracking-tight">
+                    {currentMoisture}
+                    <span className="text-xl text-slate-400 font-normal ml-0.5">
+                      %
+                    </span>
+                  </div>
+                  <p
+                    className={`text-sm font-semibold mt-1 ${
+                      isDry ? "text-amber-400" : "text-emerald-400"
+                    }`}
+                  >
+                    {isDry ? "Kering" : "Lembap"}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-[#131C2E] border border-slate-800/80 rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0 mt-0.5">
+                  <Leaf className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                    REKOMENDASI PERAWATAN
+                  </p>
+                  <p className="text-sm font-medium text-white mt-0.5">
+                    {isDry
+                      ? "Tanah mulai kering, segera siram manual."
+                      : "Kelembapan tanah dalam kondisi ideal."}
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    {isDry
+                      ? `Lebih rendah dari batas kering ${threshold}%`
+                      : `Di atas batas minimal ${threshold}%`}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={handleMarkWatered}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition shrink-0 cursor-pointer"
+              >
+                <Check className="w-4 h-4 stroke-[2.5]" />
+                {wateredToast ? "Tercatat!" : "Catat Sudah Disiram"}
+              </button>
+            </div>
+          </div>
+
+          {/* KOLOM KANAN */}
+          <div className="lg:col-span-7 flex flex-col gap-6">
+            <div className="bg-[#131C2E] border border-slate-800/80 rounded-2xl p-6">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-base font-semibold text-white">
+                  Statistik Hari Ini
+                </h2>
+                <span className="text-[11px] font-medium text-slate-400 tracking-wider uppercase">
+                  {activeHistory.length} PEMBACAAN
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3 sm:gap-4">
+                <div className="bg-[#0F1726] border border-slate-800/80 rounded-xl p-4 relative overflow-hidden">
+                  <p className="text-xs text-slate-400">Minimum</p>
+                  <p className="text-2xl font-bold text-white mt-2">
+                    {minVal}
+                    <span className="text-xs font-normal text-slate-400 ml-0.5">
+                      %
+                    </span>
+                  </p>
+                  <span className="absolute bottom-3 right-3 w-4 h-1 rounded-full bg-amber-400" />
+                </div>
+
+                <div className="bg-[#0F1726] border border-slate-800/80 rounded-xl p-4 relative overflow-hidden">
+                  <p className="text-xs text-slate-400">Rata-rata</p>
+                  <p className="text-2xl font-bold text-white mt-2">
+                    {avgVal}
+                    <span className="text-xs font-normal text-slate-400 ml-0.5">
+                      %
+                    </span>
+                  </p>
+                  <span className="absolute bottom-3 right-3 w-4 h-1 rounded-full bg-emerald-400" />
+                </div>
+
+                <div className="bg-[#0F1726] border border-slate-800/80 rounded-xl p-4 relative overflow-hidden">
+                  <p className="text-xs text-slate-400">Maksimum</p>
+                  <p className="text-2xl font-bold text-white mt-2">
+                    {maxVal}
+                    <span className="text-xs font-normal text-slate-400 ml-0.5">
+                      %
+                    </span>
+                  </p>
+                  <span className="absolute bottom-3 right-3 w-4 h-1 rounded-full bg-blue-500" />
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-[#131C2E] border border-slate-800/80 rounded-2xl p-6 flex-1 flex flex-col justify-between">
+              <div className="flex items-start justify-between mb-4">
+                <div>
+                  <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                    12 JAM TERAKHIR
+                  </p>
+                  <h2 className="text-base font-semibold text-white mt-0.5">
+                    Grafik Riwayat
+                  </h2>
+                </div>
+                <div className="flex items-center gap-2 text-xs text-slate-300">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  Kelembapan
+                </div>
+              </div>
+
+              <div className="w-full h-36 mt-2">
+                <svg
+                  viewBox="0 0 500 100"
+                  preserveAspectRatio="none"
+                  className="w-full h-full overflow-visible"
+                >
+                  <defs>
+                    <linearGradient id="soilGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#10B981" stopOpacity="0.35" />
+                      <stop offset="100%" stopColor="#10B981" stopOpacity="0.0" />
+                    </linearGradient>
+                  </defs>
+                  <polygon
+                    fill="url(#soilGrad)"
+                    points={`0,100 ${chartPoints} 500,100`}
+                  />
+                  <polyline
+                    fill="none"
+                    stroke="#10B981"
+                    strokeWidth="2.5"
+                    points={chartPoints}
+                  />
+                </svg>
+              </div>
+            </div>
+
+            <div className="bg-[#131C2E] border border-slate-800/80 rounded-2xl p-6 space-y-4">
+              <h2 className="text-base font-semibold text-white">Pengaturan</h2>
+
+              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+                <div>
+                  <p className="text-sm font-medium text-white flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-slate-400" />
+                    Notifikasi Peringatan Kering
+                  </p>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Peringatan saat kelembapan rendah
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => setNotifEnabled(!notifEnabled)}
+                  className={`w-11 h-6 rounded-full p-1 transition-colors cursor-pointer ${
+                    notifEnabled ? "bg-emerald-500" : "bg-slate-700"
+                  }`}
+                >
+                  <div
+                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                      notifEnabled ? "translate-x-5" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-xs text-slate-400 flex items-center gap-1.5">
+                  <Sliders className="w-3.5 h-3.5" />
+                  Profil Tanaman
+                </span>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-slate-400">Batas Minimal</span>
+                  <input
+                    type="range"
+                    min={15}
+                    max={80}
+                    value={threshold}
+                    onChange={(e) => setThreshold(Number(e.target.value))}
+                    className="w-24 accent-amber-400 cursor-pointer"
+                  />
+                  <span className="text-sm font-bold text-amber-400 w-9 text-right">
+                    {threshold}%
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+      </div>
     </div>
   );
 }
