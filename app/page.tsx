@@ -10,6 +10,10 @@ interface Reading {
   created_at: string;
 }
 
+const DEVICE_ID = process.env.NEXT_PUBLIC_DEVICE_ID || "esp32-demo-12345";
+const POLL_MS = 4000;
+const ONLINE_WINDOW_MS = 20000;
+
 export default function SmartSoilDashboard() {
   const [readings, setReadings] = useState<Reading[]>([]);
   // Default FALSE agar langsung masuk ke pembacaan ESP32 asli (Live)
@@ -23,12 +27,25 @@ export default function SmartSoilDashboard() {
 
   const fetchRealData = async () => {
     try {
-      const res = await fetch("/api/soil", { cache: "no-store" });
+      const res = await fetch(
+        `/api/soil?device_id=${encodeURIComponent(DEVICE_ID)}`,
+        { cache: "no-store" }
+      );
       if (res.ok) {
-        const data: Reading[] = await res.json();
-        setReadings(data);
-        if (data.length > 0) {
-          const latest = new Date(data[data.length - 1].created_at);
+        const rawData: Reading[] = await res.json();
+        const filtered = Array.isArray(rawData)
+          ? rawData
+              .filter((r) => !r.device_id || r.device_id === DEVICE_ID)
+              .sort(
+                (a, b) =>
+                  new Date(a.created_at).getTime() -
+                  new Date(b.created_at).getTime()
+              )
+          : [];
+
+        setReadings(filtered);
+        if (filtered.length > 0) {
+          const latest = new Date(filtered[filtered.length - 1].created_at);
           setLastUpdate(
             latest.toLocaleTimeString("id-ID", {
               hour: "2-digit",
@@ -51,7 +68,7 @@ export default function SmartSoilDashboard() {
       setNowTime(Date.now());
     }, 1000);
 
-    // Ambil data baru tiap 4 detik sesuai interval kirim ESP32
+    // Ambil data baru sesuai interval POLL_MS (4000 ms)
     const dataInterval = setInterval(() => {
       if (isSimulating) {
         setSimulatedValue((prev) => {
@@ -69,7 +86,7 @@ export default function SmartSoilDashboard() {
       } else {
         fetchRealData();
       }
-    }, 4000);
+    }, POLL_MS);
 
     return () => {
       clearInterval(clockTimer);
@@ -77,11 +94,12 @@ export default function SmartSoilDashboard() {
     };
   }, [isSimulating]);
 
-  // Cek apakah data terakhir masuk dalam 15 detik terakhir
-  const latestReading = readings.length > 0 ? readings[readings.length - 1] : null;
+  // Cek apakah data terakhir masuk dalam rentang ONLINE_WINDOW_MS (20000 ms)
+  const latestReading =
+    readings.length > 0 ? readings[readings.length - 1] : null;
   const isEspConnected =
     latestReading !== null &&
-    nowTime - new Date(latestReading.created_at).getTime() <= 15000;
+    nowTime - new Date(latestReading.created_at).getTime() <= ONLINE_WINDOW_MS;
 
   const isOnline = isSimulating ? true : isEspConnected;
 
@@ -151,7 +169,7 @@ export default function SmartSoilDashboard() {
                 Smart Soil
               </h1>
               <p className="text-sm text-slate-400">
-                Pot Monstera - Teras Depan
+                Pot Monstera - Teras Depan ({DEVICE_ID})
               </p>
             </div>
           </div>
